@@ -1,0 +1,132 @@
+name : modern-data-lakehouse
+
+#çalıştırılacak uygulamalrın servisler
+
+
+services: 
+
+  #SERVIS-1 veri dosyalalarını saklayan MinIO
+
+
+  minio:
+    #hazır image indirmek indirmek yerine dockerfile ile image oluşturur.
+
+    build: ./docker/minio
+
+    #MinIO'yu sunucu olarak çalıştırır
+    #Container içinde dosyalarının saklanacağı klasör ->data 
+    #tarayıcı iç portu
+    command: server /data --console-address ":9001"
+
+    #container içinde uygulamaya verilecek ayarlar
+
+    environment:
+    #minio beklediği değer verilecek karşılığı .env dosyasından okur ? beklenmeyen durum veya boşsa hata vermesini sağlar
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Kullanici adi gerekli}
+      #yönetici şifresi hardcoded değil .envden alınır
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Sifre gerekli}
+    ports:
+      - "127.0.0.1:9000:9000" #minIO'nun progrmlarla iletişim kuracağı port
+      - "127.0.0.1:19001:9001" #tarayıcı erişim portu
+
+      #service'in kullancağı kalıcı depo bağlantıları 
+    volumes:
+      - minio_data:/data    #minio_data docker'ın yöneteceği kalıcı depolama alanı
+                            #/data bu alanın conteiner içinde görüleceği kısım
+    
+
+  # SERVIS-2 Iceberg katalog kayıtları için PostgreSQL
+  
+  #Docker adresi catalog-db iç portu 5432'dir
+  catalog-db:
+
+    #hazır postgresql image'ını inidirp kullanır debian linux sürümü bookworm
+    image: postgres:16.15-bookworm
+
+    #postgresql'in ilk kurulum ayarları.bunlar veri alanı ilk kez boşken uygulanır
+    environment:
+
+      
+      POSTGRES_USER: iceberg #ilk kurulumda oluşturulacak postgresql kullanıcısı
+
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:?Katalog şifresi gerekli} #kullanıcı şifresi .env dosyasından alını
+
+      POSTGRESS_DB: iceberg_catalog #ilk kurulumda oluşturulacak veritabanının adı
+
+    #PostgreSQL verilerinin kalıcı oalrak tutulacağı bağlantı
+    volumes:
+      - catalog_data:/var/lib/postgresql/data  #catalog_data alanını PostgreSQL'in veri klasörüne bağlar
+
+    #veri tabanı bağlantı kabul kontrolü
+    healthcheck:
+
+      #CMD-SHELL-> kontrol komutunu container'ın kabuğunda çalıştırır
+      #pg_isready->PostgreSQL'in hazır olup olmadığını kontrol eder.
+      #-U-> iceberg kullanıcı adı
+      # -d iceberg_catalog->veritabanı adı
+
+      test: ["CMD-SHELL", "pg_isready -U iceberg -d iceberg_catalog"]
+
+      interval: 5s #Kontrolü 5 sn'de bir tekrarla
+      timeout: 5s #Her kontrol için max 5 sn bekle
+      retries: 10 #tekrar deneme limiti hepsinde başarısız olursa unhealthy olarak işaretlenir container
+    
+    #ports tanımlanmadı diğer servisler PostgreSQL'w Docker'ın iç ağından bağlanacak
+
+  #SQL sorgularını çalıştıracak servis
+
+  trino:
+
+    image: trinodb/trino:484
+
+    mem_limit: 3g #Trino container üst bellek sınırı
+
+    depends_on: #trino başlamadan önce bağımlı servisleri başlatır
+      catalog-db:
+        
+        condition: service_healthy #PostgreSQL bağlantı kabul edene kadar bekler
+
+      minio:
+
+        condition: service_started #MinIO container başlamasını bekler
+
+    
+    environment: #.env değerlerini trino container'a aktarır
+
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Katalog sifresi gerekli}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MinIO kullanici adi gerekli}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MinIO sifresi gerekli}
+
+    
+    ports: #localdeki 18080 portunu mininun 8080 portuna bağlamak için
+
+       - "127.0.0.1:18080:8080"
+
+    volumes:  #yazılan bağlantı dosyasını container içine bağlar sadece okuma modunda
+      - ./config/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+
+       # PostgreSQL'deki Chinook kaynak tablolarına erişim ayarları.
+      - ./config/trino/catalog/chinook.properties:/etc/trino/catalog/chinook.properties:ro
+
+  #tarayıcı üzerinden sql sorgularının yazılacağı cloudbeaver servisi 
+  cloudbeaver:
+    image: dbeaver/cloudbeaver:26.3.0
+
+    #trino hazır olduktan sonra başlar
+    depends_on:
+      trino:
+        condition: service_healthy
+      
+    ports: #localdeki 18878 portunu uygulamanın iç portuna bağlar
+      - "127.0.0.1:18978:8978"
+    
+    #kullanıcı ve bağlantı ayarlarını kalıcı sakla
+    volumes:
+      - cloudbeaver_data:/opt/cloudbeaver/workspace
+
+#Yukarıdaki servislerin kullandığı kalıcı alanları tanımlar
+volumes:
+
+  minio_data: #MinIO dosyalarının saklandığı alan
+  catalog_data: #PostgreSQL dosyalarının saklandığı alan
+  cloudbeaver_data: #cloudbeaver dosyalarınıın saklandığı alan
