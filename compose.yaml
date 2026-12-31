@@ -3,7 +3,7 @@ name : modern-data-lakehouse
 #çalıştırılacak uygulamalrın servisler
 
 
-services: 
+services:
 
   #SERVIS-1 veri dosyalalarını saklayan MinIO
 
@@ -14,7 +14,7 @@ services:
     build: ./docker/minio
 
     #MinIO'yu sunucu olarak çalıştırır
-    #Container içinde dosyalarının saklanacağı klasör ->data 
+    #Container içinde dosyalarının saklanacağı klasör ->data
     #tarayıcı iç portu
     command: server /data --console-address ":9001"
 
@@ -29,14 +29,14 @@ services:
       - "127.0.0.1:9000:9000" #minIO'nun progrmlarla iletişim kuracağı port
       - "127.0.0.1:19001:9001" #tarayıcı erişim portu
 
-      #service'in kullancağı kalıcı depo bağlantıları 
+      #service'in kullancağı kalıcı depo bağlantıları
     volumes:
       - minio_data:/data    #minio_data docker'ın yöneteceği kalıcı depolama alanı
                             #/data bu alanın conteiner içinde görüleceği kısım
-    
+
 
   # SERVIS-2 Iceberg katalog kayıtları için PostgreSQL
-  
+
   #Docker adresi catalog-db iç portu 5432'dir
   catalog-db:
 
@@ -46,12 +46,12 @@ services:
     #postgresql'in ilk kurulum ayarları.bunlar veri alanı ilk kez boşken uygulanır
     environment:
 
-      
+
       POSTGRES_USER: iceberg #ilk kurulumda oluşturulacak postgresql kullanıcısı
 
       POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:?Katalog şifresi gerekli} #kullanıcı şifresi .env dosyasından alını
 
-      POSTGRESS_DB: iceberg_catalog #ilk kurulumda oluşturulacak veritabanının adı
+      POSTGRES_DB: iceberg_catalog #ilk kurulumda oluşturulacak veritabanının adı
 
     #PostgreSQL verilerinin kalıcı oalrak tutulacağı bağlantı
     volumes:
@@ -70,7 +70,7 @@ services:
       interval: 5s #Kontrolü 5 sn'de bir tekrarla
       timeout: 5s #Her kontrol için max 5 sn bekle
       retries: 10 #tekrar deneme limiti hepsinde başarısız olursa unhealthy olarak işaretlenir container
-    
+
     #ports tanımlanmadı diğer servisler PostgreSQL'w Docker'ın iç ağından bağlanacak
 
   #SQL sorgularını çalıştıracak servis
@@ -83,21 +83,21 @@ services:
 
     depends_on: #trino başlamadan önce bağımlı servisleri başlatır
       catalog-db:
-        
+
         condition: service_healthy #PostgreSQL bağlantı kabul edene kadar bekler
 
       minio:
 
         condition: service_started #MinIO container başlamasını bekler
 
-    
+
     environment: #.env değerlerini trino container'a aktarır
 
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Katalog sifresi gerekli}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MinIO kullanici adi gerekli}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MinIO sifresi gerekli}
 
-    
+
     ports: #localdeki 18080 portunu mininun 8080 portuna bağlamak için
 
        - "127.0.0.1:18080:8080"
@@ -108,7 +108,13 @@ services:
        # PostgreSQL'deki Chinook kaynak tablolarına erişim ayarları.
       - ./config/trino/catalog/chinook.properties:/etc/trino/catalog/chinook.properties:ro
 
-  #tarayıcı üzerinden sql sorgularının yazılacağı cloudbeaver servisi 
+      - ./config/trino/access-control.properties:/etc/trino/access-control.properties:ro
+
+      - ./config/trino/ranger-trino-security.xml:/etc/trino/ranger-trino-security.xml:ro
+
+      - ./config/trino/ranger-trino-audit.xml:/etc/trino/ranger-trino-audit.xml:ro
+
+  #tarayıcı üzerinden sql sorgularının yazılacağı cloudbeaver servisi
   cloudbeaver:
     image: dbeaver/cloudbeaver:26.3.0
 
@@ -116,13 +122,59 @@ services:
     depends_on:
       trino:
         condition: service_healthy
-      
+
     ports: #localdeki 18878 portunu uygulamanın iç portuna bağlar
       - "127.0.0.1:18978:8978"
-    
+
     #kullanıcı ve bağlantı ayarlarını kalıcı sakla
     volumes:
       - cloudbeaver_data:/opt/cloudbeaver/workspace
+
+
+  #service 5 apache ranger merkezi yetkilendirme yönetimi
+  ranger-admin:
+
+    image: apache/ranger:2.9.0 #sabit apache ranger versiyonu
+
+    hostname: ranger-admin #containerın makine adı
+
+          # Özelleştirdiğimiz başlangıç scriptini Bash ile çalıştır
+    entrypoint: ["/bin/bash", "/home/ranger/scripts/ranger.sh"]
+
+    mem_limit: 2g #conatinera tahsis edilen max bellek
+
+    depends_on:  #bağımlılıkları postgresql olmadan başlatılamaz
+
+      catalog-db:
+        condition: service_healthy
+
+
+    environment: #ranger başlangıç scriptine aktarılacak değişkenler
+      # PostgreSQL servis kullanıcısı
+      RANGER_DB_USER: ${RANGER_DB_USER:?Ranger DB kullanicisi gerekli}
+
+      # PostgreSQL servis kullanıcısının şifresi
+      RANGER_DB_PASSWORD: ${RANGER_DB_PASSWORD:?Ranger DB sifresi gerekli}
+
+            # Yerel geliştirme ortamına özel yapılandırma
+      RANGER_DEV_MODE: ${RANGER_DEV_MODE:-false}
+
+
+    ports:
+       - "127.0.0.1:16080:6080" #ranger admin arayüzü port ayarı
+
+
+    # Özelleştirilen kurulum dosyası bağlama
+    volumes:
+      - ./config/ranger/ranger-admin-install.properties:/home/ranger/scripts/ranger-admin-install.properties:ro
+
+       # Varsayılan örnek servis oluşturma scriptini değiştirir
+      - ./config/ranger/create-ranger-services.py:/home/ranger/scripts/create-ranger-services.py:ro
+
+            # Özelleştirilmiş Ranger başlangıç scripti
+      - ./config/ranger/ranger.sh:/home/ranger/scripts/ranger.sh:ro
+
+
 
 #Yukarıdaki servislerin kullandığı kalıcı alanları tanımlar
 volumes:
