@@ -1,0 +1,9 @@
+# Bash scriptleri Linux satır sonlarını korumalı
+*.sh text eol=lf
+
+# Docker yapılandırmaları
+Dockerfile text eol=lf
+
+# Yapılandırma dosyaları
+*.yaml text eol=lf
+*.yml text eol=lf

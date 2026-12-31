@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+
+    <!-- Erişim denetimi kayıtlarının üretilmesini etkinleştir -->
+    <property>
+        <name>xasecure.audit.is.enabled</name>
+        <value>true</value>
+    </property>
+
+    <!-- Solr kullanmadığımız için kapatıyoruz -->
+    <property>
+        <name>xasecure.audit.solr.is.enabled</name>
+        <value>false</value>
+    </property>
+
+    <!-- Elasticsearch kullanmıyoruz -->
+    <property>
+        <name>xasecure.audit.destination.elasticsearch</name>
+        <value>false</value>
+    </property>
+
+    <!-- Audit kayıtlarını uygulama loglarına yönlendir -->
+    <property>
+        <name>xasecure.audit.destination.log4j</name>
+        <value>true</value>
+    </property>
+
+</configuration>
